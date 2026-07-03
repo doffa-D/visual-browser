@@ -3,7 +3,7 @@
   "displayName": "Visual Browser",
   "publisher": "doffa",
   "description": "Integrated web browser for VS Code with element inspection tools",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "icon": "logo.png",
   "repository": {
     "type": "git",
@@ -21,7 +21,7 @@
     "Other"
   ],
   "activationEvents": [
-    "*"
+    "onStartupFinished"
   ],
   "main": "./out/extension.js",
   "contributes": {

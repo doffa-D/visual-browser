@@ -11,9 +11,8 @@ export function getVsCodeApi() {
         if (typeof window.acquireVsCodeApi === 'function') {
             vscodeApi = window.acquireVsCodeApi();
         } else {
-            console.warn('acquireVsCodeApi is not available');
             vscodeApi = {
-                postMessage: (msg: any) => console.log('Mock PostMessage:', msg),
+                postMessage: () => {},
                 getState: () => ({}),
                 setState: () => {}
             };

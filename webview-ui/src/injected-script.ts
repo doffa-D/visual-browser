@@ -4,20 +4,161 @@ import { toPng } from 'html-to-image';
 declare global {
     interface Window {
         __visualBrowserPickerInjected: boolean;
+        __visualBrowserNetPatched: boolean;
+        __vbConsoleCaptured: boolean;
+        __vbGetConsole?: () => string;
     }
 }
 
+// ============================================================================
+// Console capture — runs FIRST so it records every log the page emits.
+// Wraps console.log/info/warn/error/debug (and window errors), keeping the
+// original output intact, and exposes a formatted dump via __vbGetConsole().
+// ============================================================================
+(function captureConsole() {
+    if (window.__vbConsoleCaptured) return;
+    window.__vbConsoleCaptured = true;
+
+    const buffer: { level: string; text: string }[] = [];
+    const MAX = 1000;
+
+    function serialize(args: any[]): string {
+        return args.map((a) => {
+            if (typeof a === 'string') return a;
+            if (a instanceof Error) return a.stack || a.message;
+            try { return JSON.stringify(a); } catch { return String(a); }
+        }).join(' ');
+    }
+    function record(level: string, text: string) {
+        buffer.push({ level, text });
+        if (buffer.length > MAX) buffer.shift();
+    }
+
+    (['log', 'info', 'warn', 'error', 'debug'] as const).forEach((level) => {
+        const orig = (console as any)[level] ? (console as any)[level].bind(console) : () => {};
+        (console as any)[level] = function (...args: any[]) {
+            try { record(level, serialize(args)); } catch { /* ignore */ }
+            orig(...args);
+        };
+    });
+
+    window.addEventListener('error', (e) => {
+        record('error', e.message + (e.filename ? ` (${e.filename}:${e.lineno}:${e.colno})` : ''));
+    });
+    window.addEventListener('unhandledrejection', (e: any) => {
+        record('error', 'Unhandled promise rejection: ' + serialize([e && e.reason]));
+    });
+
+    window.__vbGetConsole = function () {
+        if (buffer.length === 0) return '';
+        const lines = buffer.map((e) => `[${e.level.toUpperCase()}] ${e.text}`).join('\n');
+        return '**Console logs — ' + location.href + '**\n\n```\n' + lines + '\n```';
+    };
+})();
+
+// ============================================================================
+// Network rewriter — runs FIRST, before any app code.
+// The framed page is served from the proxy origin. When the app calls another
+// localhost port with an ABSOLUTE url (e.g. a separate API server at
+// http://localhost:25001), the browser would treat it as cross-origin and block
+// it (CORS). We rewrite those calls to /__vbproxy__/<port>/... on our own
+// origin, so the proxy forwards them and the browser sees a same-origin request.
+// ============================================================================
+(function patchNetwork() {
+    if (window.__visualBrowserNetPatched) return;
+    window.__visualBrowserNetPatched = true;
+
+    const isLocal = (h: string) => h === 'localhost' || h === '127.0.0.1';
+
+    // http(s) -> proxied same-origin path
+    function toProxy(raw: string): string {
+        try {
+            const abs = new URL(raw, location.href);
+            if (abs.protocol !== 'http:' && abs.protocol !== 'https:') return raw;
+            if (!isLocal(abs.hostname)) return raw;
+            if (abs.host === location.host) return raw;              // already our origin
+            const port = abs.port || (abs.protocol === 'https:' ? '443' : '80');
+            if (port === location.port) return raw;                 // the proxy itself
+            return location.origin + '/__vbproxy__/' + port + abs.pathname + abs.search + abs.hash;
+        } catch { return raw; }
+    }
+
+    // ws(s) -> proxied websocket on our origin
+    function toProxyWs(raw: string): string {
+        try {
+            const abs = new URL(raw, location.href);
+            if (abs.protocol !== 'ws:' && abs.protocol !== 'wss:') return raw;
+            if (!isLocal(abs.hostname)) return raw;
+            if (abs.host === location.host) return raw;
+            const port = abs.port || (abs.protocol === 'wss:' ? '443' : '80');
+            if (port === location.port) return raw;
+            const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            return proto + '//' + location.host + '/__vbproxy__/' + port + abs.pathname + abs.search;
+        } catch { return raw; }
+    }
+
+    try {
+        const origFetch = window.fetch;
+        if (origFetch) {
+            window.fetch = function (input: any, init?: any) {
+                try {
+                    if (typeof input === 'string') input = toProxy(input);
+                    else if (input instanceof URL) input = toProxy(input.href);
+                    else if (typeof Request !== 'undefined' && input instanceof Request) {
+                        const nu = toProxy(input.url);
+                        if (nu !== input.url) input = new Request(nu, input);
+                    }
+                } catch { /* ignore */ }
+                return origFetch.call(this, input, init);
+            };
+        }
+    } catch { /* ignore */ }
+
+    try {
+        const origOpen = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...rest: any[]) {
+            try { url = toProxy(String(url)); } catch { /* ignore */ }
+            return (origOpen as any).call(this, method, url, ...rest);
+        };
+    } catch { /* ignore */ }
+
+    try {
+        const OrigWS: any = window.WebSocket;
+        if (OrigWS) {
+            const WSProxy: any = function (url: string, protocols?: any) {
+                const u = toProxyWs(String(url));
+                return protocols !== undefined ? new OrigWS(u, protocols) : new OrigWS(u);
+            };
+            WSProxy.prototype = OrigWS.prototype;
+            ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(k => { WSProxy[k] = OrigWS[k]; });
+            window.WebSocket = WSProxy;
+        }
+    } catch { /* ignore */ }
+
+    try {
+        if (navigator.sendBeacon) {
+            const origBeacon = navigator.sendBeacon.bind(navigator);
+            navigator.sendBeacon = function (url: string | URL, data?: any) {
+                try { url = toProxy(String(url)); } catch { /* ignore */ }
+                return origBeacon(url as string, data);
+            };
+        }
+    } catch { /* ignore */ }
+
+    
+})();
+
 // Immediate console log to confirm script is loaded
-console.log('[VisualBrowser] Injected script loaded!');
+
 
 (function() {
     // Prevent duplicate injection
     if (window.__visualBrowserPickerInjected) {
-        console.log('[VisualBrowser] Script already injected, skipping...');
+        
         return;
     }
     window.__visualBrowserPickerInjected = true;
-    console.log('[VisualBrowser] Initializing picker...');
+    
 
     let pickerEnabled = false;
     let hovered: HTMLElement | null = null;
@@ -63,8 +204,28 @@ console.log('[VisualBrowser] Injected script loaded!');
 
     // Message Handler
     window.addEventListener('message', (event) => {
+        if (event.data && event.data.command === 'reloadFrame') {
+            location.reload();
+            return;
+        }
+        if (event.data && event.data.command === 'copyConsole') {
+            const text = window.__vbGetConsole ? window.__vbGetConsole() : '';
+            window.parent.postMessage({
+                command: 'consoleLogsCaptured',
+                text: text || '_No console logs captured on this page yet._'
+            }, '*');
+            return;
+        }
+        if (event.data && event.data.command === 'historyBack') {
+            history.back();
+            return;
+        }
+        if (event.data && event.data.command === 'historyForward') {
+            history.forward();
+            return;
+        }
         if (event.data && event.data.command === 'togglePicker') {
-            console.log('[DEBUG] 📥 Injected script received togglePicker:', event.data.enabled);
+            
             pickerEnabled = event.data.enabled;
             // Disable snipper if picker is toggled
             if (pickerEnabled) snipperEnabled = false;
@@ -73,29 +234,29 @@ console.log('[VisualBrowser] Injected script loaded!');
                 overlay.style.display = 'none';
                 hovered = null;
                 document.body.style.cursor = '';
-                console.log('[DEBUG] 🔧 Picker disabled');
+                
             } else {
                 document.body.style.cursor = 'crosshair';
-                console.log('[DEBUG] 🔧 Picker enabled - click on an element to select it');
+                
             }
         }
         if (event.data && event.data.command === 'toggleSnipper') {
-            console.log('[DEBUG] 📥 Injected script received toggleSnipper:', event.data.enabled);
+            
             snipperEnabled = event.data.enabled;
             // Disable picker if snipper is toggled
             if (snipperEnabled) {
                 pickerEnabled = false;
-                console.log('[DEBUG] 🔧 Disabled picker, enabling snipper mode');
+                
             }
             
             if (snipperEnabled) {
                 document.body.style.cursor = 'crosshair';
-                console.log('[DEBUG] 🎯 Creating snipper overlay...');
+                
                 createSnipperOverlay();
-                console.log('[DEBUG] ✅ Snipper overlay created - drag to select area');
+                
             } else {
                 document.body.style.cursor = '';
-                console.log('[DEBUG] 🗑️ Removing snipper overlay');
+                
                 removeSnipperOverlay();
             }
         }
@@ -148,7 +309,7 @@ console.log('[VisualBrowser] Injected script loaded!');
     }
 
     function onSnipperMouseDown(e: MouseEvent) {
-        console.log('[DEBUG] 🖱️ Mouse DOWN - starting selection');
+        
         isDragging = true;
         startX = e.clientX;
         startY = e.clientY;
@@ -179,43 +340,26 @@ console.log('[VisualBrowser] Injected script loaded!');
     }
 
     function onSnipperMouseUp(e: MouseEvent) {
-        console.log('[DEBUG] 🖱️ Mouse UP - selection complete');
+        
         isDragging = false;
         
         if (!selectionBox || !snipperOverlay) return;
         const rect = selectionBox.getBoundingClientRect();
         
         // More debug info - page dimensions and selection position
-        console.log('[DEBUG] 📐 Page dimensions:', { 
-            pageWidth: document.documentElement.scrollWidth, 
-            pageHeight: document.documentElement.scrollHeight,
-            viewportWidth: window.innerWidth, 
-            viewportHeight: window.innerHeight,
-            scrollX: window.scrollX, 
-            scrollY: window.scrollY 
-        });
         
-        console.log('[DEBUG] 📐 Selected area (viewport):', { 
-            width: rect.width, 
-            height: rect.height, 
-            left: rect.left, 
-            top: rect.top 
-        });
+        
+        
         
         // Calculate absolute coordinates (viewport + scroll)
         const captureX = rect.left + window.scrollX;
         const captureY = rect.top + window.scrollY;
         
-        console.log('[DEBUG] 📐 Selected area (absolute):', { 
-            captureX, 
-            captureY,
-            endX: rect.right + window.scrollX,
-            endY: rect.bottom + window.scrollY
-        });
+        
         
         // Capture screenshot of the area
         if (rect.width > 5 && rect.height > 5) {
-            console.log('[DEBUG] 📸 Starting screenshot capture...');
+            
             
             /*
             console.log('[Screenshot Debug] Mouse Up / Selection Finalized:', {
@@ -286,7 +430,7 @@ console.log('[VisualBrowser] Injected script loaded!');
                         }
                     });
                     const captureTime = performance.now();
-                    console.log(`[Snipper] toPng captured in ${(captureTime - startTime).toFixed(0)}ms`);
+                    
 
                     // Crop the image using canvas
                     const img = new Image();
@@ -294,7 +438,7 @@ console.log('[VisualBrowser] Injected script loaded!');
                     // Handle both load and error events
                     img.onload = () => {
                         try {
-                            console.log('[DEBUG] 🖼️ Image loaded, cropping...');
+                            
                             const canvas = document.createElement('canvas');
                             const ctx = canvas.getContext('2d');
                             if (!ctx) return;
@@ -308,31 +452,26 @@ console.log('[VisualBrowser] Injected script loaded!');
                             const sourceWidth = rect.width * pixelRatio;
                             const sourceHeight = rect.height * pixelRatio;
                             
-                            console.log('[DEBUG] 📐 Cropping with scale correction:', { 
-                                sourceX, sourceY, sourceWidth, sourceHeight,
-                                viewportLeft: rect.left, viewportTop: rect.top,
-                                scrollX: window.scrollX, scrollY: window.scrollY,
-                                pixelRatio 
-                            });
+                            
 
                             ctx.drawImage(img, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, rect.width, rect.height);
 
                             const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.8);
-                            console.log('[DEBUG] 📤 Sending screenshotCaptured to webview, size:', croppedDataUrl.length);
+                            
                             
                             window.parent.postMessage({
                                 command: 'screenshotCaptured',
                                 data: croppedDataUrl
                             }, '*');
-                            console.log('[DEBUG] ✅ Screenshot sent to webview!');
+                            
                         } catch (err) {
-                            console.error('[Screenshot Debug] Canvas processing failed:', err);
+                            
                         }
                     };
                     
                     img.onerror = () => {
-                        console.error('[Screenshot Debug] Image failed to load - possibly due to CORS');
-                        console.log('[DEBUG] 📤 Sending FULL screenshot (no crop) as fallback, size:', viewportDataUrl.length);
+                        
+                        
                         window.parent.postMessage({
                             command: 'screenshotCaptured',
                             data: viewportDataUrl
@@ -341,16 +480,16 @@ console.log('[VisualBrowser] Injected script loaded!');
                     
                     img.src = viewportDataUrl;
                 } catch (err) {
-                    console.error('[Screenshot Debug] Capture failed:', err);
+                    
                 }
             });
             
             // Cleanup after a short delay or immediately
-            console.log('[DEBUG] 🧹 Cleaning up snipper overlay');
+            
             removeSnipperOverlay();
             window.parent.postMessage({ command: 'toggleSnipper', enabled: false }, '*');
         } else {
-             console.log('[DEBUG] ❌ Selection too small, canceling');
+             
              removeSnipperOverlay();
              window.parent.postMessage({ command: 'toggleSnipper', enabled: false }, '*');
         }
@@ -389,12 +528,12 @@ console.log('[VisualBrowser] Injected script loaded!');
     }, true);
 
     document.addEventListener('click', async (e: MouseEvent) => {
-        console.log('[DEBUG] 🖱️ CLICK EVENT TRIGGERED! pickerEnabled =', pickerEnabled);
+        
         if (!pickerEnabled) {
-            console.log('[DEBUG] ❌ Click ignored - picker not enabled');
+            
             return;
         }
-        console.log('[DEBUG] 🔘 Element picker - user clicked on element');
+        
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -409,7 +548,7 @@ console.log('[VisualBrowser] Injected script loaded!');
         let elementScreenshot: string | null = null;
         try {
             const startTime = performance.now();
-            console.log('[DEBUG] 📸 Element picker - capturing screenshot...');
+            
             
             // Use html-to-image - capture at higher quality
             // Get computed background color to preserve it
@@ -427,14 +566,14 @@ console.log('[VisualBrowser] Injected script loaded!');
             });
             
             const endTime = performance.now();
-            console.log(`[DEBUG] 📸 Element screenshot captured in ${(endTime - startTime).toFixed(0)}ms, length: ${result?.length}`);
+            
             
             if (result) {
                 elementScreenshot = result;
-                console.log('[DEBUG] 📤 Sending elementPicked with screenshot to webview');
+                
             }
         } catch (err) {
-            console.error('[DEBUG] ❌ Element screenshot failed:', err);
+            
         }
 
         // Send to parent window (the VS Code Webview)
@@ -444,7 +583,7 @@ console.log('[VisualBrowser] Injected script loaded!');
             elementScreenshot: elementScreenshot
         }, '*');
         
-        console.log('[DEBUG] ✅ Element picker message sent - picker remains enabled for next pick');
+        
         
         // Re-show overlay for next pick
         overlay.style.display = 'block';
