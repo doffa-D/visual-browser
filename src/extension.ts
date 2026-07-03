@@ -17,10 +17,6 @@ export function activate(context: vscode.ExtensionContext) {
     statusBarItem.tooltip = 'Click to open Visual Browser';
     statusBarItem.show();
     context.subscriptions.push(statusBarItem);
-
-    // Show a helpful start message
-    const msg = 'Visual Browser Ready. Run command "Visual Browser: Open" to start.';
-    console.log(msg);
 }
 
 export function deactivate() {}

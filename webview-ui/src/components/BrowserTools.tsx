@@ -2,19 +2,19 @@ import React, { useState, useRef, useEffect } from 'react';
 
 interface BrowserToolsProps {
     isPickerActive: boolean;
-    isLocalhostMode: boolean;
     onTogglePicker: () => void;
     onScreenshot: () => void;
     onToggleConsole: () => void;
+    onCopyConsole: () => void;
     onReload: () => void;
 }
 
 export const BrowserTools: React.FC<BrowserToolsProps> = ({
     isPickerActive,
-    isLocalhostMode,
     onTogglePicker,
     onScreenshot,
     onToggleConsole,
+    onCopyConsole,
     onReload
 }) => {
     const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -76,19 +76,16 @@ export const BrowserTools: React.FC<BrowserToolsProps> = ({
         }}>
             {visibleTools.picker && (
                 <button
-                    title={isLocalhostMode ? "Element picker not available in localhost mode" : "Select element"}
+                    title="Select element"
                     className={`tool-button ${isPickerActive ? 'active' : ''}`}
                     onClick={onTogglePicker}
-                    disabled={isLocalhostMode}
                     style={{
                         ...buttonStyle,
                         background: isPickerActive ? 'var(--vscode-button-background)' : 'transparent',
                         color: isPickerActive ? 'var(--vscode-button-foreground)' : 'var(--vscode-icon-foreground)',
-                        opacity: isLocalhostMode ? 0.3 : 1,
-                        cursor: isLocalhostMode ? 'not-allowed' : 'pointer',
                         boxShadow: isPickerActive ? '0 2px 4px rgba(0,0,0,0.2)' : 'none'
                     }}
-                    onMouseEnter={e => !isPickerActive && !isLocalhostMode && (e.currentTarget.style.background = 'var(--vscode-toolbar-hoverBackground)')}
+                    onMouseEnter={e => !isPickerActive && (e.currentTarget.style.background = 'var(--vscode-toolbar-hoverBackground)')}
                     onMouseLeave={e => !isPickerActive && (e.currentTarget.style.background = 'transparent')}
                 >
                     <i className="codicon codicon-inspect"></i>
@@ -165,7 +162,17 @@ export const BrowserTools: React.FC<BrowserToolsProps> = ({
                         <i className="codicon codicon-refresh" style={{ fontSize: '14px' }}></i>
                         <span>Hard Refresh</span>
                     </div>
-                    
+
+                    <div
+                        style={menuItemStyle}
+                        onClick={() => { onCopyConsole(); setIsMenuOpen(false); }}
+                        onMouseEnter={e => e.currentTarget.style.background = 'var(--vscode-menu-selectionBackground)'}
+                        onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                    >
+                        <i className="codicon codicon-debug-console" style={{ fontSize: '14px' }}></i>
+                        <span>Copy Console Logs</span>
+                    </div>
+
                     <div style={{ height: '1px', background: 'var(--vscode-menu-separatorBackground)', margin: '4px 8px' }}></div>
                     
                     <div style={{ padding: '4px 12px', fontSize: '11px', color: 'var(--vscode-descriptionForeground)', fontWeight: 600, textTransform: 'uppercase' }}>

@@ -12,8 +12,7 @@ export const Toolbar: React.FC = () => {
     const [pageTitle, setPageTitle] = useState('');
     const [pickerActive, setPickerActive] = useState(false);
     const [snipperActive, setSnipperActive] = useState(false);
-    const [isLocalhostMode, setIsLocalhostMode] = useState(false);
-    
+
     // Navigation history
     const [history, setHistory] = useState<string[]>([]);
     const [historyIndex, setHistoryIndex] = useState(-1);
@@ -38,11 +37,6 @@ export const Toolbar: React.FC = () => {
                  if (message.enabled) setPickerActive(false);
              } else if (message.command === 'loadBookmarks') {
                  setBookmarks(message.bookmarks || []);
-             } else if (message.command === 'setLocalhostMode') {
-                 setIsLocalhostMode(message.isLocalhost);
-                 if (message.isLocalhost) {
-                     setPickerActive(false); // Disable picker in localhost mode
-                 }
              }
         };
         window.addEventListener('message', listener);
@@ -77,27 +71,19 @@ export const Toolbar: React.FC = () => {
     };
 
     const handleBack = () => {
-        if (historyIndex > 0) {
-            const newIndex = historyIndex - 1;
-            setHistoryIndex(newIndex);
-            const prevUrl = history[newIndex];
-            setUrl(prevUrl);
-            vscode.postMessage({ command: 'loadUrl', url: prevUrl });
-        }
+        // Use the page's own history (link clicks + SPA routes happen inside the
+        // iframe, so the outer toolbar can't track them).
+        window.postMessage({ command: 'historyBack' }, '*');
     };
 
     const handleForward = () => {
-        if (historyIndex < history.length - 1) {
-            const newIndex = historyIndex + 1;
-            setHistoryIndex(newIndex);
-            const nextUrl = history[newIndex];
-            setUrl(nextUrl);
-            vscode.postMessage({ command: 'loadUrl', url: nextUrl });
-        }
+        window.postMessage({ command: 'historyForward' }, '*');
     };
 
     const handleReload = () => {
-        vscode.postMessage({ command: 'loadUrl', url });
+        // Reload from inside the iframe (same-origin as the page). Re-issuing
+        // loadUrl would rebuild an identical webview.html, which VS Code skips.
+        window.postMessage({ command: 'reloadFrame' }, '*');
     };
 
     const handleToggleBookmark = () => {
@@ -127,17 +113,13 @@ export const Toolbar: React.FC = () => {
         const newState = !pickerActive;
         setPickerActive(newState);
         setSnipperActive(false); // Exclusive
-        vscode.postMessage({ command: 'pickerStatus', enabled: newState });
         window.postMessage({ command: 'togglePicker', enabled: newState }, '*');
     };
 
     const handleScreenshot = () => {
-        console.log('[DEBUG] 🔘 Screenshot button clicked');
         const newState = !snipperActive;
-        console.log('[DEBUG] 🔄 Snipper state:', newState ? 'ENABLED' : 'DISABLED');
         setSnipperActive(newState);
         setPickerActive(false); // Exclusive
-        console.log('[DEBUG] 📤 Sending toggleSnipper message to injected script');
         window.postMessage({ command: 'toggleSnipper', enabled: newState }, '*');
     };
 
@@ -145,9 +127,8 @@ export const Toolbar: React.FC = () => {
         vscode.postMessage({ command: 'openDevTools' });
     };
 
-    const handleMenu = () => {
-        // Placeholder for menu
-        console.log('Show browser menu (not yet implemented)');
+    const handleCopyConsole = () => {
+        window.postMessage({ command: 'copyConsole' }, '*');
     };
 
     const handleBookmarkClick = (bookmarkUrl: string) => {
@@ -185,8 +166,8 @@ export const Toolbar: React.FC = () => {
                 fontFamily: 'var(--vscode-font-family)'
             }}>
                 <NavControls
-                    canGoBack={historyIndex > 0}
-                    canGoForward={historyIndex < history.length - 1}
+                    canGoBack={!!url}
+                    canGoForward={!!url}
                     isBookmarked={isBookmarked}
                     onBack={handleBack}
                     onForward={handleForward}
@@ -203,10 +184,10 @@ export const Toolbar: React.FC = () => {
 
                 <BrowserTools
                     isPickerActive={pickerActive}
-                    isLocalhostMode={isLocalhostMode}
                     onTogglePicker={togglePicker}
                     onScreenshot={handleScreenshot}
                     onToggleConsole={handleToggleConsole}
+                    onCopyConsole={handleCopyConsole}
                     onReload={handleReload}
                 />
             </div>

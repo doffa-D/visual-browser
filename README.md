@@ -10,16 +10,21 @@ Visual Browser is the missing bridge between your web app and AI. Browse website
 
 ## Overview
 
-Built a website and need AI to help modify it? Visual Browser lets you:
-- Browse any website (local or remote) inside VS Code
+Built a local web app and need AI to help modify it? Visual Browser lets you:
+- Browse your **localhost** dev server inside VS Code (Vite, Next.js, React, Angular, Vue, …)
 - Click any element to capture its HTML, styles, and context
 - Take screenshots and paste directly into Copilot Chat
 - Inspect network requests and console logs
 
+> Visual Browser is a **localhost development** tool. It loads `localhost` /
+> `127.0.0.1` URLs only — everything is routed through a local proxy so the
+> element picker, screenshots, cookies and storage behave like a real browser tab.
+
 ## Features
 
-### 🌐 Full-Featured Browser
-- Browse localhost and external websites within VS Code
+### 🌐 Localhost Browser
+- Browse any localhost dev server within VS Code
+- Real browser behavior: native cookies, localStorage, sessionStorage, IndexedDB
 - URL persistence - your last visited page is restored on reload
 - Bookmarks support with persistent storage
 - Modern, VS Code-native toolbar
@@ -97,6 +102,14 @@ Built a website and need AI to help modify it? Visual Browser lets you:
 Enable debug logs for troubleshooting proxy issues.
 
 ## Release Notes
+
+### 1.1.0
+- **Rearchitected as a localhost-only browser** — every page is served through a single local proxy on a stable origin
+- **Element picker now works everywhere** (incl. Next.js) — injected script is served same-origin, fixing mixed-content failures on WSL/Codespaces tunnels
+- **Real browser storage** — native cookies, localStorage, sessionStorage and IndexedDB (removed the broken in-memory polyfills)
+- Strips `X-Frame-Options`/CSP so framed dev pages never blank out; keeps redirects inside the proxy
+- Removed the `enableCommandUris` security hole and tightened the webview CSP
+- Non-localhost URLs now show a clear message instead of a broken iframe
 
 ### 1.0.4
 - Fixed URL persistence - last visited page restored on reload
